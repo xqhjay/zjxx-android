@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="black">#FF000000</color>
+    <color name="white">#FFFFFFFF</color>
+    <string name="app_name">字界修仙</string>
+    <style name="Theme.Zjxx" parent="android:Theme.Material.NoActionBar"/>
+</resources>
