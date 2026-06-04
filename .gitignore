@@ -1,0 +1,21 @@
+# Gradle
+.gradle/
+build/
+*/build/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# APK
+*.apk
+*.aab
+
+# IDE
+.idea/
+*.iml
+local.properties
+
+# 其他
+*.log
+.DS_Store
+
