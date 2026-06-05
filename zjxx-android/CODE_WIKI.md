@@ -13,6 +13,7 @@
 | 导航 | Navigation Compose | 2.7.7 |
 | 数据存储 | DataStore Preferences | 1.1.1 |
 | 序列化 | Kotlinx Serialization | 1.6.3 |
+| 图片加载 | Coil | 2.6.0 |
 | 设计规范 | Material3 | 2024.06.00 |
 
 ---
@@ -36,30 +37,30 @@
         ┌───────────────┼───────────────┐
         ▼               ▼               ▼
 ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
-│  MenuScreen │  │  GameScreen │  │   Theme/    │
-│   (主菜单)   │  │   (游戏界面) │  │  Stats/     │
-│             │  │             │  │Achievements │
-└─────────────┘  └──────┬──────┘  └─────────────┘
-                        │
-                        ▼
+│  MenuScreen │  │  GameScreen │  │ ThemeRoute  │
+│   (主菜单)   │  │   (游戏界面) │  │  (主题设置) │
+│             │  │             │  │             │
+└──────┬──────┘  └──────┬──────┘  └──────┬──────┘
+       │                │                │
+       ▼                ▼                ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│                        GameEngine                               │
-│                 (游戏核心逻辑引擎)                               │
+│                     BackgroundContainer                         │
+│               (背景图片支持 + 透明度控制)                          │
 └───────────────────────┬─────────────────────────────────────────┘
                         │
-        ┌───────────────┼───────────────┬───────────────┐
-        ▼               ▼               ▼               ▼
-┌─────────────┐  ┌─────────────┐  ┌─────────────┐  ┌─────────────┐
-│CharSetManager│  │GameMode    │  │LevelConfig  │  │FallingChar │
-│ (字符集管理)  │  │ (游戏模式)  │  │  (关卡配置) │  │  (下落字符) │
-└─────────────┘  └─────────────┘  └─────────────┘  └─────────────┘
+        ┌───────────────┼───────────────┐
+        ▼               ▼               ▼
+┌─────────────┐  ┌─────────────┐  ┌─────────────┐
+│CharSetManager│  │GameEngine  │  │ GameRepository│
+│  (字集管理)  │  │  (游戏引擎)  │  │  (数据持久化) │
+└─────────────┘  └─────────────┘  └─────────────┘
 ```
 
 ### 模块职责划分
 
 | 模块 | 包路径 | 职责描述 |
 |------|--------|----------|
-| **UI层** | `ui.screens`, `ui.components`, `ui.theme` | 界面展示、用户交互、主题管理 |
+| **UI层** | `ui.screens`, `ui.components`, `ui.theme` | 界面展示、用户交互、主题管理、背景图片 |
 | **游戏逻辑** | `game` | 游戏引擎、字符管理、状态管理 |
 | **数据层** | `data.model`, `data.repository` | 数据模型、持久化存储 |
 | **工具层** | `audio`, `util` | 音效反馈、触觉振动 |
@@ -68,22 +69,85 @@
 
 ## 核心模块详解
 
-### 1. 游戏引擎模块
+### 1. 字集管理模块 (CharSetManager)
 
-#### 1.1 GameEngine - 核心游戏逻辑
+**文件位置**: [`app/src/main/java/com/zjxx/app/game/CharSetManager.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/CharSetManager.kt)
+
+**核心功能**:
+
+| 功能 | 说明 |
+|------|------|
+| 新建字集 | 支持手动输入汉字或从txt文件导入 |
+| 编辑字集 | 支持编辑所有字集（内置可重置为默认） |
+| 删除字集 | 仅支持删除自定义字集 |
+| 字集切换 | 支持下拉框选择字集 |
+
+**字符集格式**:
+```json
+{
+  "title": "常用字500",
+  "words": ["的", "一", "是", "了", ...]
+}
+```
+
+**支持的文件导入格式**:
+- 每行一个汉字
+- 逗号分隔的汉字列表
+- 空格分隔的汉字列表
+
+### 2. 主题配置 (ThemeConfig)
+
+**文件位置**: [`app/src/main/java/com/zjxx/app/data/model/ThemeConfig.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/data/model/ThemeConfig.kt)
+
+**配置字段**:
+
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| `name` | String | 主题名称 |
+| `isDark` | Boolean | 是否深色模式 |
+| `backgroundColor` | Long | 背景颜色（ARGB） |
+| `surfaceColor` | Long | 卡片颜色（ARGB） |
+| `textColor` | Long | 文字颜色（ARGB） |
+| `accentColor` | Long | 强调色（ARGB） |
+| `hpBarColor` | Long | 血条颜色（ARGB） |
+| `menuBackgroundImageUri` | String? | 主界面背景图片路径 |
+| `gameBackgroundImageUri` | String? | 游戏界面背景图片路径 |
+| `backgroundAlpha` | Int | 背景透明度（0-100） |
+| `surfaceAlpha` | Int | 卡片透明度（0-100） |
+| `favoriteColors` | List<Long> | 收藏颜色列表 |
+
+**预设主题**: 修仙暗色、水墨丹青、碧海青天、紫气东来
+
+### 3. 增强版颜色选择器 (EnhancedColorPicker)
+
+**文件位置**: [`app/src/main/java/com/zjxx/app/ui/components/EnhancedColorPicker.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/ui/components/EnhancedColorPicker.kt)
+
+**功能特性**:
+
+| 特性 | 说明 |
+|------|------|
+| 预设调色板 | 56种预设颜色，支持快速选择 |
+| 透明度滑块 | 0-255 级别透明度调节 |
+| RGB滑块 | 独立红色、绿色、蓝色滑块 |
+| HEX输入 | 支持直接输入十六进制颜色值 |
+| 收藏颜色 | 可收藏常用颜色（待持久化） |
+| 实时预览 | 棋盘格背景显示透明度效果 |
+
+### 4. 背景容器组件 (BackgroundContainer)
+
+**文件位置**: [`app/src/main/java/com/zjxx/app/ui/theme/Theme.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/ui/theme/Theme.kt#L108-L152)
+
+**功能**:
+- 支持设置主界面背景图片和游戏界面背景图片
+- 半透明渐变遮罩层
+- 透明度控制
+- Coil 图片加载
+
+### 5. 游戏引擎模块
+
+#### 5.1 GameEngine - 核心游戏逻辑
 
 **文件位置**: [`app/src/main/java/com/zjxx/app/game/GameEngine.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/GameEngine.kt)
-
-**职责**: 管理游戏状态更新、字符生成、输入处理和练习系统。
-
-**核心常量**:
-
-| 常量 | 值 | 说明 |
-|------|-----|------|
-| `MAX_ACTIVE_CHARS` | 5 | 屏幕最大同时显示字符数 |
-| `SPAWN_INTERVAL_MS` | 2500 | 字符生成间隔(毫秒) |
-| `MAX_HP` | 50 | 最大生命值 |
-| `TRIBULATION_DURATION_SECONDS` | 240 | 渡劫模式时长(4分钟) |
 
 **核心方法**:
 
@@ -93,237 +157,38 @@
 | `update(deltaTime)` | 每帧更新，处理字符移动和碰撞 |
 | `processInput(inputChar)` | 处理用户输入，匹配字符 |
 | `spawnChar()` | 生成新的下落字符 |
+| `setCultivateSpeed(multiplier)` | 设置修炼模式速度 |
+| `resetCultivateStartTime()` | 重置修炼开始时间（点击确定后调用） |
+| `togglePause()` | 暂停/恢复游戏 |
 | `levelUp()` | 渡劫模式升级 |
 
-**字符选择策略**:
-- 修炼模式：80%概率优先出未练过的字，50%概率重复练习列表中的字
-- 同屏不出现重复字符（最多重试10次去重）
-
-#### 1.2 GameMode - 游戏模式枚举
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/game/GameMode.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/GameMode.kt)
-
-```kotlin
-enum class GameMode(val displayName: String) {
-    TRIBULATION("渡劫"),   // 速度随关卡递增，挑战极限
-    CULTIVATE("修炼"),     // 用户自定义速度，轻松练习
-    TRIAL("试炼")          // 速度持续递增，看能撑多久
-}
+**修炼模式流程**:
 ```
-
-#### 1.3 LevelConfig - 关卡配置
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/game/LevelConfig.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/LevelConfig.kt)
-
-| 关卡 | 名称 | 速度倍率 |
-|------|------|----------|
-| 0 | 练气期 | 0.5x |
-| 1 | 筑基期 | 0.75x |
-| 2 | 金丹期 | 1.0x |
-| 3 | 元婴期 | 1.5x |
-| 4 | 化神期 | 2.0x |
-| 5 | 合体期 | 2.5x |
-| 6 | 大乘期 | 3.0x |
-| 7 | 渡劫期 | 4.0x |
-
-#### 1.4 GameState - 游戏状态
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/game/GameState.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/GameState.kt)
-
-**状态字段**:
-
-| 字段 | 类型 | 说明 |
-|------|------|------|
-| `mode` | GameMode | 当前游戏模式 |
-| `hp` | Int | 当前生命值 |
-| `score` | Int | 当前得分 |
-| `level` | Int | 当前关卡（渡劫模式） |
-| `activeChars` | List<FallingChar> | 屏幕上活跃的字符 |
-| `isPaused` | Boolean | 是否暂停 |
-| `isGameOver` | Boolean | 游戏是否结束 |
-| `speedMultiplier` | Float | 速度倍率 |
-| `practiceList` | List<String> | 练习列表（掉落的字） |
-| `pendingWrong` | String? | 待处理的错误输入 |
-| `consecutiveCorrect` | Int | 连续正确次数 |
-
-#### 1.5 CharSetManager - 字符集管理
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/game/CharSetManager.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/game/CharSetManager.kt)
-
-**职责**: 从 `assets/data/` 目录加载字符集，支持切换和导入自定义字符集。
-
-**字符集格式**:
-```json
-{
-  "title": "常用字500",
-  "words": ["的", "一", "是", "了", ...],
-  "wordsPerGroup": 10
-}
+进入修炼模式 → 弹出速度设置 → 用户设定速度 → 点击"开始修炼"
+    ↓
+resetCultivateStartTime() → togglePause() → 正式开始计时和游戏
 ```
-
-**支持的字符集**:
-- `top0-500.json` - 常用字前500
-- `top501-1000.json` - 常用字501-1000
-- `top1001-1500.json` - 常用字1001-1500
 
 ---
 
-### 2. 数据层模块
+## UI设计规范
 
-#### 2.1 数据模型
+### 商业级UI特点
 
-**ThemeConfig** - 主题配置
-```kotlin
-data class ThemeConfig(
-    val name: String,           // 主题名称
-    val isDark: Boolean,        // 是否深色模式
-    val backgroundColor: Long,  // 背景色
-    val surfaceColor: Long,     // 表面色
-    val textColor: Long,        // 文字色
-    val accentColor: Long,      // 强调色
-    val hpBarColor: Long,       // 血条色
-    val backgroundImageUri: String?  // 背景图片URI
-)
-```
+| 特点 | 实现 |
+|------|------|
+| **卡片设计** | 圆角卡片（16-20dp）、阴影elevation |
+| **渐变按钮** | 模式选择卡片使用水平渐变 |
+| **图标背景** | 半透明圆形背景增强层次感 |
+| **发光标题** | 文字描边和阴影效果 |
+| **颜色系统** | 统一的强调色、透明度控制 |
+| **间距规范** | 统一的间距倍数（8dp基准） |
 
-**预设主题**: 修仙暗色、水墨丹青、碧海青天、紫气东来
+### 主题切换效果
 
-**Achievement** - 成就模型
-```kotlin
-data class Achievement(
-    val id: String,
-    val title: String,
-    val description: String,
-    val icon: String,
-    val isUnlocked: Boolean = false,
-    val unlockedAt: Long? = null
-)
-```
-
-**成就列表**:
-
-| ID | 标题 | 描述 | 图标 |
-|----|------|------|------|
-| first_char | 初入修途 | 正确输入第一个字 | 🌱 |
-| level_1 | 筑基成功 | 达到筑基期 | 🏗️ |
-| level_3 | 元婴大道 | 达到元婴期 | 👶 |
-| level_5 | 合体之境 | 达到合体期 | 🧘 |
-| level_7 | 渡劫飞升 | 达到渡劫期 | ⚡ |
-| streak_50 | 连击五十 | 连续正确输入50字 | 🔥 |
-| streak_100 | 百字连击 | 连续正确输入100字 | 💥 |
-| score_1000 | 千分大关 | 单局得分超过1000 | 🏆 |
-| score_5000 | 五千之巅 | 单局得分超过5000 | 👑 |
-| practice_1h | 苦修一载 | 累计修炼1小时 | ⏰ |
-| practice_10h | 十年磨剑 | 累计修炼10小时 | ⚔️ |
-| accuracy_95 | 精准如神 | 单局准确率超过95% | 🎯 |
-| all_modes | 三修圆满 | 三种模式都完成过一局 | 🌟 |
-| all_charsets | 博览群书 | 使用过所有字集 | 📚 |
-
-#### 2.2 数据仓库
-
-**GameRepository** - 游戏数据持久化
-- 存储游戏记录、字符集选择、主题设置、成就解锁状态
-- 使用 DataStore Preferences 存储
-
-**StatsRepository** - 统计数据持久化
-- 每日练习统计（输入字数、正确/错误数、时长）
-- 支持按日期范围查询和汇总统计
-
----
-
-### 3. UI层模块
-
-#### 3.1 屏幕组件
-
-**MenuScreen** - 主菜单
-- 字符集选择器（左右切换 + 导入）
-- 三种游戏模式卡片
-- 底部功能按钮（主题、统计、成就）
-
-**GameScreen** - 游戏界面
-- HUD顶部栏（返回、暂停、专注模式切换）
-- HP血条和分数显示
-- 游戏画布（绘制下落字符）
-- 输入框
-
-**覆盖层组件**:
-- `PauseOverlay` - 暂停界面
-- `GameOverOverlay` - 游戏结束界面
-- `TribulationResultOverlay` - 渡劫结果界面
-- `SpeedSelectorOverlay` - 速度选择界面（修炼模式）
-
-#### 3.2 通用组件
-
-**HpBar** - 血条组件
-- 支持动画过渡效果
-- 根据HP百分比变色（绿→黄→红）
-
----
-
-### 4. 工具模块
-
-#### 4.1 SoundManager - 音效管理
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/audio/SoundManager.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/audio/SoundManager.kt)
-
-- 使用 `ToneGenerator` 生成音效，无需外部音频文件
-- 支持：正确输入、错误输入、升级、游戏结束
-
-#### 4.2 HapticManager - 触觉反馈
-
-**文件位置**: [`app/src/main/java/com/zjxx/app/util/HapticManager.kt`](file:///workspace/zjxx-android/app/src/main/java/com/zjxx/app/util/HapticManager.kt)
-
-- 支持正确输入（30ms轻震）、错误输入（80ms中震）、升级（双次震动）
-- 兼容 Android O 前后版本
-
----
-
-## 游戏流程
-
-### 主流程
-
-```
-主菜单 → 选择模式 → 游戏中 → 游戏结束 → 返回主菜单
-           │              │
-           ▼              ▼
-      选择字符集     暂停/速度设置
-```
-
-### 游戏循环
-
-```
-┌──────────────────────────────────────────────┐
-│              游戏主循环 (~60fps)              │
-├──────────────────────────────────────────────┤
-│  1. 更新游戏状态 (deltaTime = 16ms)          │
-│     - 移动字符                               │
-│     - 检测掉出屏幕的字符（扣血）              │
-│     - 试炼模式：每15秒加速                    │
-│     - 渡劫模式：更新倒计时                    │
-│                                              │
-│  2. 检测游戏结束                             │
-│     - HP <= 0 或 渡劫时间耗尽                 │
-│                                              │
-│  3. 检测是否生成新字符                       │
-│     - 间隔 >= SPAWN_INTERVAL_MS              │
-│     - 活跃字符数 < MAX_ACTIVE_CHARS           │
-└──────────────────────────────────────────────┘
-```
-
-### 输入处理流程
-
-```
-用户输入 → 取最后一个字符 → 查找匹配的下落字符
-                              │
-              ┌───────────────┼───────────────┐
-              ▼                               ▼
-         匹配成功                          匹配失败
-              │                               │
-              ▼                               ▼
-         消除字符                          扣1点HP
-         加分+10                          加入练习列表
-         播放正确音效                      播放错误音效
-```
+- 状态栏和导航栏颜色同步更新
+- 背景图片支持（主界面和游戏界面独立）
+- 透明度动态调节
 
 ---
 
@@ -340,13 +205,14 @@ MainActivity
             ▼
     ZjxxApp (Compose根组件)
             ├── NavHost    (导航管理)
-            │   ├── MenuScreen
-            │   ├── GameScreen
-            │   ├── ThemeRoute
+            │   ├── MenuRoute → MenuScreen
+            │   ├── GameRoute → GameScreen + BackgroundContainer
+            │   ├── ThemeRoute → ThemeEditDialog
             │   ├── StatsRoute
-            │   └── AchievementsRoute
+            │   ├── AchievementsRoute
+            │   └── CharSetManagerScreen
             │
-            └── ZjxxTheme  (主题系统)
+            └── ZjxxTheme  (主题系统 + 透明度 + 背景图片)
 ```
 
 ### 核心依赖
@@ -356,6 +222,7 @@ MainActivity
 implementation("androidx.compose.ui:ui")
 implementation("androidx.compose.ui:ui-graphics")
 implementation("androidx.compose.material3:material3")
+implementation("androidx.compose.material:material-icons-extended")
 
 // Navigation
 implementation("androidx.navigation:navigation-compose:2.7.7")
@@ -366,6 +233,9 @@ implementation("androidx.datastore:datastore-preferences:1.1.1")
 // Lifecycle
 implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.3")
 implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.3")
+
+// Image Loading
+implementation("io.coil-kt:coil-compose:2.6.0")
 
 // Serialization
 implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
@@ -392,46 +262,9 @@ implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 # 构建 release 版本
 ./gradlew assembleRelease
 
-# 运行测试
-./gradlew test
-
 # 清理构建缓存
 ./gradlew clean
 ```
-
-### 安装运行
-
-1. 连接 Android 设备或启动模拟器
-2. 在 Android Studio 中点击 "Run" 按钮
-3. 或使用命令：`./gradlew installDebug`
-
----
-
-## 数据存储
-
-### 文件结构
-
-```
-├── app/
-│   ├── src/main/
-│   │   ├── assets/data/           # 字符集数据
-│   │   │   ├── char-sets.json     # 字符集清单
-│   │   │   ├── top0-500.json      # 常用字前500
-│   │   │   ├── top501-1000.json   # 常用字501-1000
-│   │   │   └── top1001-1500.json  # 常用字1001-1500
-│   │   ├── java/com/zjxx/app/     # Kotlin源码
-│   │   └── res/                   # 资源文件
-│   └── build.gradle.kts           # 模块配置
-└── README.md                       # 项目说明
-```
-
-### 数据存储路径
-
-| 数据类型 | 存储方式 | 路径 |
-|----------|----------|------|
-| 游戏配置 | DataStore | `/data/data/com.zjxx.app/files/datastore/game_prefs.preferences_pb` |
-| 统计数据 | DataStore | `/data/data/com.zjxx.app/files/datastore/stats_prefs.preferences_pb` |
-| 自定义字符集 | 文件存储 | `/data/data/com.zjxx.app/files/charsets/` |
 
 ---
 
@@ -439,45 +272,44 @@ implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
 
 ### 添加新字符集
 
-1. 创建 JSON 文件，格式如下：
-```json
-{
-  "title": "我的字集",
-  "words": ["字1", "字2", "字3", ...],
-  "wordsPerGroup": 10
-}
-```
+1. **手动输入方式**:
+   - 在字集管理界面点击"新建字集"
+   - 输入字集名称
+   - 在文本框中输入汉字（每行一个或逗号分隔）
 
-2. 将文件放入 `assets/data/` 目录
+2. **文件导入方式**:
+   - 在字集管理界面点击"新建字集"
+   - 切换到"从文件导入"标签
+   - 点击"选择文件"按钮
+   - 支持 .txt 文件，每行一个汉字或逗号分隔
 
-3. 在 `char-sets.json` 中添加文件名
+3. **内置字集编辑**:
+   - 编辑内置字集后会创建副本
+   - 点击"重置"按钮可恢复为默认状态
 
 ### 添加新主题
 
-在 `ThemeConfig.kt` 的 `PRESET_THEMES` 列表中添加新主题配置：
+在主题设置界面点击"新建主题"，支持:
+- 自定义颜色（使用增强版颜色选择器）
+- 设置透明度（背景和卡片）
+- 设置背景图片（主界面和游戏界面）
+- 深色/浅色模式切换
 
-```kotlin
-ThemeConfig(
-    name = "新主题名称",
-    isDark = true,
-    backgroundColor = 0xFF...,
-    surfaceColor = 0xFF...,
-    textColor = 0xFF...,
-    accentColor = 0xFF...,
-    hpBarColor = 0xFF...
-)
-```
+### 背景图片设置
 
-### 添加新成就
-
-在 `Achievement.kt` 的 `ACHIEVEMENTS` 列表中添加新成就，并在 `GameScreen.kt` 的 `checkAchievements` 函数中添加解锁逻辑。
+1. 进入主题设置
+2. 创建或编辑主题
+3. 点击"主界面"或"游戏界面"按钮选择图片
+4. 图片会自动复制到应用私有目录
+5. 可以通过点击"主界面 ✕"或"游戏界面 ✕"删除已设置的图片
 
 ---
 
 ## 版本历史
 
-| 版本 | 日期 | 说明 |
-|------|------|------|
+| 版本 | 日期 | 更新内容 |
+|------|------|----------|
+| 1.1 | 2024 | 新增：字集管理（新建/编辑/删除）、增强版颜色选择器、背景图片支持、透明度控制、商业级UI优化 |
 | 1.0 | 2024 | 初始版本，包含三种游戏模式、多主题支持、成就系统 |
 
 ---

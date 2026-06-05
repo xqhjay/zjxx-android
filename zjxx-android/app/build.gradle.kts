@@ -69,6 +69,9 @@ dependencies {
     // Material3
     implementation("androidx.compose.material3:material3")
 
+    // Material Icons Extended
+    implementation("androidx.compose.material:material-icons-extended")
+
     // Navigation Compose
     implementation("androidx.navigation:navigation-compose:2.7.7")
 
@@ -88,6 +91,9 @@ dependencies {
 
     // Serialization
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
+
+    // Image Loading - Coil
+    implementation("io.coil-kt:coil-compose:2.6.0")
 
     // Debug
     debugImplementation("androidx.compose.ui:ui-tooling")

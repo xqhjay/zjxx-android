@@ -1,6 +1,7 @@
 package com.zjxx.app
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -10,36 +11,14 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.compositionLocalOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,8 +40,11 @@ import com.zjxx.app.data.repository.GameRepository
 import com.zjxx.app.data.repository.StatsRepository
 import com.zjxx.app.game.CharSetManager
 import com.zjxx.app.game.GameMode
+import com.zjxx.app.ui.components.EnhancedColorPicker
+import com.zjxx.app.ui.screens.CharSetManagerScreen
 import com.zjxx.app.ui.screens.GameScreen
 import com.zjxx.app.ui.screens.MenuScreen
+import com.zjxx.app.ui.theme.BackgroundContainer
 import com.zjxx.app.ui.theme.ZjxxTheme
 import kotlinx.coroutines.launch
 
@@ -76,6 +58,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // 保持屏幕常亮
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         val gameRepo = GameRepository(this)
         val statsRepo = StatsRepository(this)
@@ -117,6 +101,8 @@ fun ZjxxApp(
     // 加载字符集
     LaunchedEffect(Unit) {
         charSetManager.loadCharSets()
+        charSetManager.loadCustomCharSets()
+        charSetManager.mergeCharSets()
     }
 
     ZjxxTheme(themeConfig = currentThemeConfig) {
@@ -132,12 +118,14 @@ fun ZjxxApp(
                     MenuRoute(
                         gameRepository = gameRepository,
                         charSetManager = charSetManager,
+                        themeConfig = currentThemeConfig,
                         onModeSelected = { mode ->
                             navController.navigate("game/${mode.name}")
                         },
                         onThemeClick = { navController.navigate("theme") },
                         onStatsClick = { navController.navigate("stats") },
-                        onAchieveClick = { navController.navigate("achievements") }
+                        onAchieveClick = { navController.navigate("achievements") },
+                        onCharSetManagerClick = { navController.navigate("charset_manager") }
                     )
                 }
 
@@ -154,13 +142,15 @@ fun ZjxxApp(
                         onBack = { navController.popBackStack() },
                         onGameOver = { /* 可在此记录成绩 */ },
                         gameRepository = gameRepository,
-                        statsRepository = statsRepository
+                        statsRepository = statsRepository,
+                        themeConfig = currentThemeConfig
                     )
                 }
 
                 composable("theme") {
                     ThemeRoute(
                         currentTheme = currentThemeConfig,
+                        customThemes = customThemesList,
                         gameRepository = gameRepository,
                         onThemeSelected = { theme ->
                             currentThemeConfig = theme
@@ -185,6 +175,43 @@ fun ZjxxApp(
                         onBack = { navController.popBackStack() }
                     )
                 }
+
+                composable("charset_manager") {
+                    CharSetManagerScreen(
+                        charSets = charSetManager.getAllCharSets(),
+                        currentCharSetId = charSetManager.getActiveCharSetId(),
+                        onCharSetSelected = { id ->
+                            charSetManager.switchCharSet(id)
+                            scope.launch {
+                                gameRepository.saveCurrentCharSetName(charSetManager.getActiveCharSet()?.name ?: "")
+                            }
+                        },
+                        onCreateCharSet = { name, chars ->
+                            scope.launch {
+                                val id = charSetManager.createCharSet(name, chars)
+                                if (id != null) {
+                                    gameRepository.saveCurrentCharSetName(name)
+                                }
+                            }
+                        },
+                        onEditCharSet = { id, name, chars ->
+                            scope.launch {
+                                charSetManager.updateCharSet(id, name, chars)
+                            }
+                        },
+                        onDeleteCharSet = { id ->
+                            scope.launch {
+                                charSetManager.deleteCharSet(id)
+                            }
+                        },
+                        onResetCharSet = { id ->
+                            scope.launch {
+                                charSetManager.resetBuiltInCharSet(id)
+                            }
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
             }
         }
     }
@@ -197,32 +224,17 @@ fun ZjxxApp(
 private fun MenuRoute(
     gameRepository: GameRepository,
     charSetManager: CharSetManager,
+    themeConfig: ThemeConfig,
     onModeSelected: (GameMode) -> Unit,
     onThemeClick: () -> Unit,
     onStatsClick: () -> Unit,
-    onAchieveClick: () -> Unit
+    onAchieveClick: () -> Unit,
+    onCharSetManagerClick: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
 
-    // 当前字符集名称
-    val savedCharSetName by gameRepository.currentCharSetNameFlow().collectAsState(initial = null)
-    var currentCharSetName by remember { mutableStateOf("") }
-
-    // 初始化加载字符集
-    LaunchedEffect(Unit) {
-        charSetManager.loadCharSets()
-        charSetManager.loadCustomCharSets()
-        val activeName = charSetManager.getActiveCharSet()?.name ?: ""
-        currentCharSetName = savedCharSetName ?: activeName
-        if (savedCharSetName != null) {
-            val charSets = charSetManager.getAllCharSets()
-            val target = charSets.find { it.name == savedCharSetName }
-            if (target != null) {
-                charSetManager.switchCharSet(target.id)
-                currentCharSetName = target.name
-            }
-        }
-    }
+    // 当前字符集
+    val activeCharSet = charSetManager.getActiveCharSet()
 
     // 渡劫关卡
     var tribulationLevel by remember { mutableIntStateOf(0) }
@@ -230,60 +242,22 @@ private fun MenuRoute(
     var trialHighScore by remember { mutableIntStateOf(0) }
 
     // 加载游戏记录
-    LaunchedEffect(currentCharSetName) {
-        val charSetId = charSetManager.getActiveCharSet()?.id ?: return@LaunchedEffect
-        val record = gameRepository.loadGameRecord(charSetManager.getActiveCharSet()?.name ?: "")
+    LaunchedEffect(activeCharSet) {
+        val record = gameRepository.loadGameRecord(activeCharSet?.name ?: "")
         tribulationLevel = record?.level ?: 0
         trialHighScore = record?.trialHighScore ?: 0
     }
 
-    val context = LocalContext.current
-    var showImportDialog by remember { mutableStateOf(false) }
-
-    MenuScreen(
-        currentCharSetName = currentCharSetName,
-        tribulationLevel = tribulationLevel,
-        trialHighScore = trialHighScore,
-        onModeSelected = onModeSelected,
-        onCharSetChanged = { direction ->
-            val charSets = charSetManager.getAllCharSets()
-            if (charSets.isEmpty()) return@MenuScreen
-
-            val currentIndex = charSets.indexOfFirst { it.name == currentCharSetName }
-            val newIndex = ((currentIndex + direction) + charSets.size) % charSets.size
-            val newCharSet = charSets[newIndex]
-
-            charSetManager.switchCharSet(newCharSet.id)
-            currentCharSetName = newCharSet.name
-
-            scope.launch {
-                gameRepository.saveCurrentCharSetName(newCharSet.name)
-            }
-        },
-        onThemeClick = onThemeClick,
-        onStatsClick = onStatsClick,
-        onAchieveClick = onAchieveClick,
-        onImportCharSet = { showImportDialog = true }
-    )
-
-    if (showImportDialog) {
-        ImportCharSetDialog(
-            onDismiss = { showImportDialog = false },
-            onImport = { name, words ->
-                scope.launch {
-                    val newId = charSetManager.importCustomCharSet(context, name, words)
-                    if (newId != null) {
-                        charSetManager.loadCustomCharSets()
-                        charSetManager.switchCharSet(newId)
-                        currentCharSetName = name
-                        gameRepository.saveCurrentCharSetName(name)
-                    }
-                }
-                showImportDialog = false
-            },
-            accentColor = MaterialTheme.colorScheme.primary,
-            surfaceColor = MaterialTheme.colorScheme.surface,
-            textColor = MaterialTheme.colorScheme.onBackground
+    BackgroundContainer(themeConfig = themeConfig, isGameScreen = false) {
+        MenuScreen(
+            currentCharSetName = activeCharSet?.name ?: "未选择",
+            tribulationLevel = tribulationLevel,
+            trialHighScore = trialHighScore,
+            onModeSelected = onModeSelected,
+            onCharSetClick = onCharSetManagerClick,
+            onThemeClick = onThemeClick,
+            onStatsClick = onStatsClick,
+            onAchieveClick = onAchieveClick
         )
     }
 }
@@ -291,9 +265,11 @@ private fun MenuRoute(
 /**
  * 主题选择界面
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ThemeRoute(
     currentTheme: ThemeConfig,
+    customThemes: List<ThemeConfig>,
     gameRepository: GameRepository,
     onThemeSelected: (ThemeConfig) -> Unit,
     onBack: () -> Unit
@@ -305,131 +281,82 @@ private fun ThemeRoute(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    val customThemes by gameRepository.customThemesFlow().collectAsState(initial = emptyList())
+    val allThemes = PRESET_THEMES + customThemes
     var showCreateDialog by remember { mutableStateOf(false) }
     var editingTheme by remember { mutableStateOf<ThemeConfig?>(null) }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor)
-    ) {
-        Column(
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("选择主题", color = accentColor) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回", tint = accentColor)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = backgroundColor)
+            )
+        },
+        floatingActionButton = {
+            ExtendedFloatingActionButton(
+                onClick = { showCreateDialog = true },
+                containerColor = accentColor,
+                contentColor = Color.White
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("新建主题")
+            }
+        },
+        containerColor = backgroundColor
+    ) { paddingValues ->
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(paddingValues)
                 .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = "← 返回",
-                style = TextStyle(fontSize = 16.sp, color = accentColor, fontWeight = FontWeight.Medium),
-                modifier = Modifier
-                    .align(Alignment.Start)
-                    .padding(bottom = 16.dp)
-                    .clickable { onBack() }
-            )
+            items(allThemes) { theme ->
+                val isSelected = theme.name == currentTheme.name
+                val isCustom = customThemes.any { it.name == theme.name }
 
-            Text(
-                text = "选择主题",
-                style = TextStyle(
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            LazyColumn(modifier = Modifier.weight(1f)) {
-                items(PRESET_THEMES + customThemes) { theme ->
-                    val isSelected = theme.name == currentTheme.name
-                    val isCustom = customThemes.any { it.name == theme.name }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp)
-                            .background(
-                                if (isSelected) accentColor.copy(alpha = 0.2f) else surfaceColor,
-                                RoundedCornerShape(8.dp)
-                            )
-                            .border(
-                                width = if (isSelected) 2.dp else 0.dp,
-                                color = if (isSelected) accentColor else Color.Transparent,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable { onThemeSelected(theme) }
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = theme.name,
-                                style = TextStyle(
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isSelected) accentColor else textColor
-                                )
-                            )
-                            Text(
-                                text = if (theme.isDark) "深色模式" else "浅色模式",
-                                style = TextStyle(
-                                    fontSize = 12.sp,
-                                    color = if (isSelected) accentColor.copy(alpha = 0.7f) else textColor.copy(alpha = 0.5f)
-                                )
-                            )
-                        }
-                        if (isCustom) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                Text(
-                                    text = "✏️",
-                                    style = TextStyle(fontSize = 18.sp),
-                                    modifier = Modifier.clickable {
-                                        editingTheme = theme
-                                    }
-                                )
-                                Text(
-                                    text = "🗑",
-                                    style = TextStyle(fontSize = 18.sp),
-                                    modifier = Modifier.clickable {
-                                        scope.launch {
-                                            gameRepository.deleteCustomTheme(theme.name)
-                                        }
-                                    }
-                                )
+                ThemeCard(
+                    theme = theme,
+                    isSelected = isSelected,
+                    isCustom = isCustom,
+                    onSelect = { onThemeSelected(theme) },
+                    onEdit = if (isCustom) { { editingTheme = theme } } else null,
+                    onDelete = if (isCustom) {
+                        {
+                            scope.launch {
+                                gameRepository.deleteCustomTheme(theme.name)
                             }
                         }
-                    }
-                }
-            }
-
-            Button(
-                onClick = { showCreateDialog = true },
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("+ 新建主题", color = Color.White)
+                    } else null,
+                    accentColor = accentColor,
+                    surfaceColor = surfaceColor,
+                    textColor = textColor
+                )
             }
         }
     }
 
     if (showCreateDialog) {
-        CreateThemeDialog(
+        ThemeEditDialog(
+            initialTheme = null,
             onDismiss = { showCreateDialog = false },
             onCreate = { theme ->
                 scope.launch {
                     gameRepository.saveCustomTheme(theme)
                 }
                 showCreateDialog = false
-            },
-            accentColor = accentColor,
-            surfaceColor = surfaceColor,
-            textColor = textColor
+            }
         )
     }
 
     editingTheme?.let { theme ->
-        CreateThemeDialog(
+        ThemeEditDialog(
             initialTheme = theme,
             onDismiss = { editingTheme = null },
             onCreate = { updatedTheme ->
@@ -441,23 +368,136 @@ private fun ThemeRoute(
                     }
                 }
                 editingTheme = null
-            },
-            accentColor = accentColor,
-            surfaceColor = surfaceColor,
-            textColor = textColor
+            }
         )
     }
 }
 
 @Composable
-private fun CreateThemeDialog(
-    initialTheme: ThemeConfig? = null,
-    onDismiss: () -> Unit,
-    onCreate: (ThemeConfig) -> Unit,
+private fun ThemeCard(
+    theme: ThemeConfig,
+    isSelected: Boolean,
+    isCustom: Boolean,
+    onSelect: () -> Unit,
+    onEdit: (() -> Unit)?,
+    onDelete: (() -> Unit)?,
     accentColor: Color,
     surfaceColor: Color,
     textColor: Color
 ) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onSelect() },
+        colors = CardDefaults.cardColors(
+            containerColor = if (isSelected) accentColor.copy(alpha = 0.15f) else surfaceColor
+        ),
+        border = if (isSelected) BorderStroke(2.dp, accentColor) else null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 颜色预览
+                    Row {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(theme.backgroundColor))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(theme.surfaceColor))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(Color(theme.accentColor))
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column {
+                        Text(
+                            text = theme.name,
+                            style = TextStyle(
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) accentColor else textColor
+                            )
+                        )
+                        Row {
+                            Text(
+                                text = if (theme.isDark) "深色" else "浅色",
+                                style = TextStyle(fontSize = 12.sp, color = textColor.copy(alpha = 0.6f))
+                            )
+                            if (isCustom) {
+                                Text(
+                                    text = " · 自定义",
+                                    style = TextStyle(fontSize = 12.sp, color = Color(0xFF4CAF50))
+                                )
+                            }
+                            if (theme.menuBackgroundImageUri != null || theme.gameBackgroundImageUri != null) {
+                                Text(
+                                    text = " · 含背景图",
+                                    style = TextStyle(fontSize = 12.sp, color = Color(0xFF2196F3))
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row {
+                    if (isSelected) {
+                        Icon(
+                            Icons.Default.CheckCircle,
+                            contentDescription = "已选中",
+                            tint = accentColor
+                        )
+                    }
+                    if (onEdit != null) {
+                        IconButton(onClick = onEdit) {
+                            Icon(
+                                Icons.Default.Edit,
+                                contentDescription = "编辑",
+                                tint = textColor.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                    if (onDelete != null) {
+                        IconButton(onClick = onDelete) {
+                            Icon(
+                                Icons.Default.Delete,
+                                contentDescription = "删除",
+                                tint = Color.Red.copy(alpha = 0.7f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThemeEditDialog(
+    initialTheme: ThemeConfig?,
+    onDismiss: () -> Unit,
+    onCreate: (ThemeConfig) -> Unit
+) {
+    val context = LocalContext.current
     var name by remember { mutableStateOf(initialTheme?.name ?: "") }
     var isDark by remember { mutableStateOf(initialTheme?.isDark ?: true) }
     var bgColor by remember { mutableStateOf(initialTheme?.backgroundColor ?: 0xFF0D0D1AL) }
@@ -465,189 +505,264 @@ private fun CreateThemeDialog(
     var txtColor by remember { mutableStateOf(initialTheme?.textColor ?: 0xFFD4A574L) }
     var acColor by remember { mutableStateOf(initialTheme?.accentColor ?: 0xFFFFD700L) }
     var hpColor by remember { mutableStateOf(initialTheme?.hpBarColor ?: 0xFFFF4444L) }
-    var bgImageUri by remember { mutableStateOf(initialTheme?.backgroundImageUri) }
+    var bgAlpha by remember { mutableStateOf(initialTheme?.backgroundAlpha ?: 100) }
+    var sfAlpha by remember { mutableStateOf(initialTheme?.surfaceAlpha ?: 100) }
+    var menuBgImageUri by remember { mutableStateOf(initialTheme?.menuBackgroundImageUri) }
+    var gameBgImageUri by remember { mutableStateOf(initialTheme?.gameBackgroundImageUri) }
+    var selectedColorType by remember { mutableStateOf("bg") } // bg, surface, text, accent, hp
+    var showColorPicker by remember { mutableStateOf(false) }
 
-    val imagePicker = rememberLauncherForActivityResult(
+    val menuImagePicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        bgImageUri = uri?.toString()
+        uri?.let {
+            // 需要复制文件到应用私有目录
+            try {
+                val inputStream = context.contentResolver.openInputStream(it)
+                val file = java.io.File(context.filesDir, "backgrounds/menu_${System.currentTimeMillis()}.jpg")
+                file.parentFile?.mkdirs()
+                inputStream?.use { input ->
+                    file.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                menuBgImageUri = file.absolutePath
+            } catch (_: Exception) {}
+        }
+    }
+
+    val gameImagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        uri?.let {
+            try {
+                val inputStream = context.contentResolver.openInputStream(it)
+                val file = java.io.File(context.filesDir, "backgrounds/game_${System.currentTimeMillis()}.jpg")
+                file.parentFile?.mkdirs()
+                inputStream?.use { input ->
+                    file.outputStream().use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                gameBgImageUri = file.absolutePath
+            } catch (_: Exception) {}
+        }
     }
 
     val isEditing = initialTheme != null
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.7f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
+    Dialog(onDismissRequest = onDismiss) {
+        Card(
             modifier = Modifier
-                .fillMaxWidth(0.9f)
-                .background(surfaceColor, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .fillMaxWidth()
+                .heightIn(max = 600.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
         ) {
-            Text(
-                text = if (isEditing) "编辑主题" else "新建主题",
-                style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = accentColor)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("主题名称", color = textColor) },
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = TextStyle(color = textColor),
-                enabled = !isEditing
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("深色模式", color = textColor)
-                Switch(checked = isDark, onCheckedChange = { isDark = it })
-            }
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text("背景颜色", color = textColor, fontSize = 14.sp)
-            ColorPickerRow(color = bgColor, onColorSelected = { bgColor = it })
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text("表面颜色", color = textColor, fontSize = 14.sp)
-            ColorPickerRow(color = sfColor, onColorSelected = { sfColor = it })
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text("文字颜色", color = textColor, fontSize = 14.sp)
-            ColorPickerRow(color = txtColor, onColorSelected = { txtColor = it })
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text("强调颜色", color = textColor, fontSize = 14.sp)
-            ColorPickerRow(color = acColor, onColorSelected = { acColor = it })
-            Spacer(modifier = Modifier.height(4.dp))
-
-            Text("血条颜色", color = textColor, fontSize = 14.sp)
-            ColorPickerRow(color = hpColor, onColorSelected = { hpColor = it })
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Button(
-                onClick = { imagePicker.launch("image/*") },
-                colors = ButtonDefaults.buttonColors(containerColor = surfaceColor),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text(
-                    if (bgImageUri != null) "已选择背景图片 ✓" else "选择背景图片",
-                    color = textColor
-                )
-            }
-            Spacer(modifier = Modifier.height(12.dp))
-
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = surfaceColor)) {
-                    Text("取消", color = textColor)
-                }
-                Button(
-                    onClick = {
-                        if (name.isNotBlank()) {
-                            onCreate(
-                                ThemeConfig(
-                                    name = name,
-                                    isDark = isDark,
-                                    backgroundColor = bgColor,
-                                    surfaceColor = sfColor,
-                                    textColor = txtColor,
-                                    accentColor = acColor,
-                                    hpBarColor = hpColor,
-                                    backgroundImageUri = bgImageUri
-                                )
-                            )
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-                ) {
-                    Text(if (isEditing) "保存" else "创建", color = Color.White)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ImportCharSetDialog(
-    onDismiss: () -> Unit,
-    onImport: (String, List<String>) -> Unit,
-    accentColor: Color,
-    surfaceColor: Color,
-    textColor: Color
-) {
-    var name by remember { mutableStateOf("") }
-    var wordsText by remember { mutableStateOf("") }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.7f)),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth(0.9f)
-                .background(surfaceColor, RoundedCornerShape(16.dp))
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                text = "导入自定义字集",
-                style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Bold, color = accentColor)
-            )
-            Spacer(modifier = Modifier.height(12.dp))
-
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("字集名称", color = textColor) },
-                modifier = Modifier.fillMaxWidth(),
-                textStyle = TextStyle(color = textColor)
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = wordsText,
-                onValueChange = { wordsText = it },
-                label = { Text("汉字列表（每行一个或逗号分隔）", color = textColor) },
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(150.dp),
-                textStyle = TextStyle(color = textColor),
-                maxLines = 6
-            )
-            Spacer(modifier = Modifier.height(12.dp))
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                Text(
+                    text = if (isEditing) "编辑主题" else "新建主题",
+                    style = TextStyle(
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                )
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Button(onClick = onDismiss, colors = ButtonDefaults.buttonColors(containerColor = surfaceColor)) {
-                    Text("取消", color = textColor)
-                }
-                Button(
-                    onClick = {
-                        if (name.isNotBlank() && wordsText.isNotBlank()) {
-                            val words = wordsText
-                                .replace(",", "\n")
-                                .replace("，", "\n")
-                                .split("\n", " ", "\t")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                            if (words.isNotEmpty()) {
-                                onImport(name, words)
-                            }
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = accentColor)
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 名称
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("主题名称") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    enabled = !isEditing
+                )
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // 深色模式切换
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("导入", color = Color.White)
+                    Text("深色模式")
+                    Switch(checked = isDark, onCheckedChange = { isDark = it })
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 透明度设置
+                Text("背景透明度: $bgAlpha%", style = TextStyle(fontSize = 14.sp))
+                Slider(
+                    value = bgAlpha.toFloat(),
+                    onValueChange = { bgAlpha = it.toInt() },
+                    valueRange = 0f..100f
+                )
+
+                Text("卡片透明度: $sfAlpha%", style = TextStyle(fontSize = 14.sp))
+                Slider(
+                    value = sfAlpha.toFloat(),
+                    onValueChange = { sfAlpha = it.toInt() },
+                    valueRange = 0f..100f
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 颜色选择
+                Text("选择颜色", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ColorButton("背景", bgColor, selectedColorType == "bg") {
+                        selectedColorType = "bg"; showColorPicker = true
+                    }
+                    ColorButton("卡片", sfColor, selectedColorType == "surface") {
+                        selectedColorType = "surface"; showColorPicker = true
+                    }
+                    ColorButton("文字", txtColor, selectedColorType == "text") {
+                        selectedColorType = "text"; showColorPicker = true
+                    }
+                    ColorButton("强调", acColor, selectedColorType == "accent") {
+                        selectedColorType = "accent"; showColorPicker = true
+                    }
+                    ColorButton("血条", hpColor, selectedColorType == "hp") {
+                        selectedColorType = "hp"; showColorPicker = true
+                    }
+                }
+
+                if (showColorPicker) {
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    val currentColor = when (selectedColorType) {
+                        "bg" -> bgColor
+                        "surface" -> sfColor
+                        "text" -> txtColor
+                        "accent" -> acColor
+                        "hp" -> hpColor
+                        else -> bgColor
+                    }
+
+                    val onColorSelected: (Long) -> Unit = { color ->
+                        when (selectedColorType) {
+                            "bg" -> bgColor = color
+                            "surface" -> sfColor = color
+                            "text" -> txtColor = color
+                            "accent" -> acColor = color
+                            "hp" -> hpColor = color
+                        }
+                    }
+
+                    EnhancedColorPicker(
+                        currentColor = currentColor,
+                        onColorSelected = onColorSelected,
+                        modifier = Modifier.height(400.dp)
+                    )
+
+                    TextButton(
+                        onClick = { showColorPicker = false },
+                        modifier = Modifier.align(Alignment.End)
+                    ) {
+                        Text("收起调色板")
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 背景图片设置
+                Text("背景图片", style = TextStyle(fontSize = 16.sp, fontWeight = FontWeight.Bold))
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = { menuImagePicker.launch("image/*") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (menuBgImageUri != null) "已设置" else "主界面",
+                            maxLines = 1
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { gameImagePicker.launch("image/*") },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (gameBgImageUri != null) "已设置" else "游戏界面",
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (menuBgImageUri != null || gameBgImageUri != null) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row {
+                        if (menuBgImageUri != null) {
+                            AssistChip(
+                                onClick = { menuBgImageUri = null },
+                                label = { Text("主界面 ✕") }
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                        }
+                        if (gameBgImageUri != null) {
+                            AssistChip(
+                                onClick = { gameBgImageUri = null },
+                                label = { Text("游戏界面 ✕") }
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(20.dp))
+
+                // 按钮行
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("取消")
+                    }
+                    Button(
+                        onClick = {
+                            if (name.isNotBlank()) {
+                                onCreate(
+                                    ThemeConfig(
+                                        name = name,
+                                        isDark = isDark,
+                                        backgroundColor = bgColor,
+                                        surfaceColor = sfColor,
+                                        textColor = txtColor,
+                                        accentColor = acColor,
+                                        hpBarColor = hpColor,
+                                        menuBackgroundImageUri = menuBgImageUri,
+                                        gameBackgroundImageUri = gameBgImageUri,
+                                        backgroundAlpha = bgAlpha,
+                                        surfaceAlpha = sfAlpha
+                                    )
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        enabled = name.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text(if (isEditing) "保存" else "创建", color = Color.White)
+                    }
                 }
             }
         }
@@ -655,38 +770,38 @@ private fun ImportCharSetDialog(
 }
 
 @Composable
-private fun ColorPickerRow(color: Long, onColorSelected: (Long) -> Unit) {
-    val presetColors = listOf(
-        0xFF0D0D1AL, 0xFF1A1A3EL, 0xFF0A1628L, 0xFF1A0A2EL,
-        0xFFF5F0E8L, 0xFFE8E0D0L, 0xFF2C2C2CL, 0xFF1A1A1AL,
-        0xFFFFD700L, 0xFFD4A574L, 0xFF7EC8E3L, 0xFFE1BEE7L,
-        0xFFFF4444L, 0xFF4CAF50L, 0xFF8B4513L, 0xFF00BCD4L
-    )
-
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceEvenly
+private fun ColorButton(
+    label: String,
+    color: Long,
+    isSelected: Boolean,
+    onClick: () -> Unit
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable { onClick() }
     ) {
-        presetColors.forEach { c ->
-            Box(
-                modifier = Modifier
-                    .size(28.dp)
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(Color(c))
-                    .border(
-                        width = if (c == color) 2.dp else 0.dp,
-                        color = Color.White,
-                        shape = RoundedCornerShape(4.dp)
-                    )
-                    .clickable { onColorSelected(c) }
-            )
-        }
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(color))
+                .then(
+                    if (isSelected) Modifier.border(2.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(8.dp))
+                    else Modifier
+                )
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(text = label, style = TextStyle(fontSize = 10.sp))
     }
 }
+
+@Composable
+private fun rememberScrollState() = androidx.compose.foundation.rememberScrollState()
 
 /**
  * 统计数据界面
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun StatsRoute(
     statsRepository: StatsRepository,
@@ -703,69 +818,78 @@ private fun StatsRoute(
         aggregateStats = statsRepository.calculateAllTimeAggregateStats()
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor)
-    ) {
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("修炼统计", color = accentColor) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回", tint = accentColor)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = backgroundColor)
+            )
+        },
+        containerColor = backgroundColor
+    ) { paddingValues ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(paddingValues)
+                .padding(16.dp)
         ) {
-            Text(
-                text = "← 返回",
-                style = TextStyle(fontSize = 16.sp, color = accentColor, fontWeight = FontWeight.Medium),
-                modifier = Modifier
-                    .align(Alignment.Start)
-                    .padding(bottom = 16.dp)
-            )
-
-            Text(
-                text = "修炼统计",
-                style = TextStyle(
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            )
-
-            Spacer(modifier = Modifier.height(24.dp))
-
             aggregateStats?.let { stats ->
-                StatItem("累计修炼时长", "${stats.totalPracticeSeconds / 60} 分钟", accentColor, textColor)
-                StatItem("总输入字数", "${stats.totalCharsTyped} 字", accentColor, textColor)
-                StatItem("正确字数", "${stats.totalCorrectChars} 字", accentColor, textColor)
-                StatItem("错误字数", "${stats.totalWrongChars} 字", accentColor, textColor)
-                StatItem("平均准确率", "${(stats.averageAccuracy * 100).toInt()}%", accentColor, textColor)
-                StatItem("练习天数", "${stats.totalDaysPracticed} 天", accentColor, textColor)
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(containerColor = surfaceColor)
+                ) {
+                    Column(modifier = Modifier.padding(20.dp)) {
+                        StatRow("累计修炼时长", "${stats.totalPracticeSeconds / 60} 分钟", accentColor, textColor)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        StatRow("总输入字数", "${stats.totalCharsTyped} 字", accentColor, textColor)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        StatRow("正确字数", "${stats.totalCorrectChars} 字", Color(0xFF4CAF50), textColor)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        StatRow("错误字数", "${stats.totalWrongChars} 字", Color(0xFFFF4444), textColor)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        StatRow("平均准确率", "${(stats.averageAccuracy * 100).toInt()}%", accentColor, textColor)
+                        HorizontalDivider(modifier = Modifier.padding(vertical = 12.dp))
+                        StatRow("练习天数", "${stats.totalDaysPracticed} 天", accentColor, textColor)
+                    }
+                }
             } ?: run {
-                Text(
-                    text = "暂无统计数据",
-                    style = TextStyle(fontSize = 16.sp, color = textColor.copy(alpha = 0.5f))
-                )
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "暂无统计数据",
+                        style = TextStyle(fontSize = 16.sp, color = textColor.copy(alpha = 0.5f))
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun StatItem(label: String, value: String, accentColor: Color, textColor: Color) {
+private fun StatRow(label: String, value: String, valueColor: Color, textColor: Color) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 8.dp),
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(text = label, style = TextStyle(fontSize = 16.sp, color = textColor))
-        Text(text = value, style = TextStyle(fontSize = 16.sp, color = accentColor, fontWeight = FontWeight.Bold))
+        Text(
+            text = value,
+            style = TextStyle(fontSize = 16.sp, color = valueColor, fontWeight = FontWeight.Bold)
+        )
     }
 }
 
 /**
  * 成就界面
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AchievementsRoute(
     gameRepository: GameRepository,
@@ -778,95 +902,79 @@ private fun AchievementsRoute(
 
     val unlockedIds by gameRepository.unlockedAchievementsFlow().collectAsState(initial = emptySet())
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(backgroundColor)
-    ) {
-        Column(
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("修仙成就", color = accentColor) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.Default.ArrowBack, contentDescription = "返回", tint = accentColor)
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = backgroundColor)
+            )
+        },
+        containerColor = backgroundColor
+    ) { paddingValues ->
+        LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
+                .padding(paddingValues)
                 .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
-                text = "← 返回",
-                style = TextStyle(fontSize = 16.sp, color = accentColor, fontWeight = FontWeight.Medium),
-                modifier = Modifier
-                    .align(Alignment.Start)
-                    .padding(bottom = 16.dp)
-            )
-
-            Text(
-                text = "修仙成就",
-                style = TextStyle(
-                    fontSize = 24.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(ACHIEVEMENTS) { achievement ->
-                    val isUnlocked = achievement.id in unlockedIds
-                    AchievementItem(
-                        achievement = achievement,
-                        isUnlocked = isUnlocked,
-                        accentColor = accentColor,
-                        surfaceColor = surfaceColor,
-                        textColor = textColor
+            items(ACHIEVEMENTS) { achievement ->
+                val isUnlocked = achievement.id in unlockedIds
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (isUnlocked) surfaceColor else surfaceColor.copy(alpha = 0.5f)
                     )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = achievement.icon,
+                            fontSize = 32.sp
+                        )
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = achievement.title,
+                                style = TextStyle(
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isUnlocked) accentColor else textColor.copy(alpha = 0.4f)
+                                )
+                            )
+                            Text(
+                                text = achievement.description,
+                                style = TextStyle(
+                                    fontSize = 13.sp,
+                                    color = if (isUnlocked) textColor.copy(alpha = 0.7f) else textColor.copy(alpha = 0.3f)
+                                )
+                            )
+                        }
+                        if (isUnlocked) {
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = "已解锁",
+                                tint = Color(0xFF4CAF50)
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Lock,
+                                contentDescription = "未解锁",
+                                tint = textColor.copy(alpha = 0.3f)
+                            )
+                        }
+                    }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun AchievementItem(
-    achievement: com.zjxx.app.data.model.Achievement,
-    isUnlocked: Boolean,
-    accentColor: Color,
-    surfaceColor: Color,
-    textColor: Color
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .background(
-                if (isUnlocked) surfaceColor else surfaceColor.copy(alpha = 0.5f),
-                RoundedCornerShape(8.dp)
-            )
-            .padding(12.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = achievement.icon,
-            fontSize = 28.sp,
-            modifier = Modifier.padding(end = 12.dp)
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = achievement.title,
-                style = TextStyle(
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isUnlocked) accentColor else textColor.copy(alpha = 0.4f)
-                )
-            )
-            Text(
-                text = achievement.description,
-                style = TextStyle(
-                    fontSize = 13.sp,
-                    color = if (isUnlocked) textColor.copy(alpha = 0.7f) else textColor.copy(alpha = 0.3f)
-                )
-            )
-        }
-        if (isUnlocked) {
-            Text(text = "✅", fontSize = 18.sp)
         }
     }
 }

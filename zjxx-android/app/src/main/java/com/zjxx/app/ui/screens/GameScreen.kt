@@ -4,51 +4,33 @@ import android.content.Context
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zjxx.app.audio.SoundManager
+import com.zjxx.app.data.model.ThemeConfig
 import com.zjxx.app.data.repository.GameRepository
 import com.zjxx.app.data.repository.StatsRepository
 import com.zjxx.app.game.DEFAULT_LEVELS
@@ -58,6 +40,7 @@ import com.zjxx.app.game.GameMode
 import com.zjxx.app.game.GameState
 import com.zjxx.app.game.TribulationResult
 import com.zjxx.app.ui.components.HpBar
+import com.zjxx.app.ui.theme.BackgroundContainer
 import com.zjxx.app.util.HapticManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -68,9 +51,10 @@ import kotlinx.coroutines.launch
  * @param mode 游戏模式
  * @param charProvider 提供可用字符的函数
  * @param onBack 返回主菜单回调
- * @param onGameOver 游戏结束回调（传入最终分数）
+ * @param onGameOver 游戏结束回调
  * @param gameRepository 游戏数据仓库
  * @param statsRepository 统计数据仓库
+ * @param themeConfig 主题配置（包含背景图片）
  */
 @Composable
 fun GameScreen(
@@ -79,7 +63,8 @@ fun GameScreen(
     onBack: () -> Unit,
     onGameOver: (Int) -> Unit,
     gameRepository: GameRepository? = null,
-    statsRepository: StatsRepository? = null
+    statsRepository: StatsRepository? = null,
+    themeConfig: ThemeConfig? = null
 ) {
     val context = LocalContext.current
     val engine = remember { GameEngine(charProvider) }
@@ -115,9 +100,9 @@ fun GameScreen(
         gameState = engine.getState()
         previousHp = gameState.hp
 
-        // 修炼模式进入时先暂停并弹出速度设置，游戏未开始
+        // 修炼模式进入时先暂停并弹出速度设置
         if (mode == GameMode.CULTIVATE) {
-            engine.togglePause()
+            engine.togglePause() // 暂停
             gameState = engine.getState()
             showSpeedSelector = true
             isGameStarted = false
@@ -129,7 +114,6 @@ fun GameScreen(
             val currentState = engine.getState()
             if (currentState.isGameOver) {
                 gameState = currentState
-                // 播放游戏结束音效
                 soundManager.playGameOver()
                 HapticManager.wrongHaptic(context)
 
@@ -138,7 +122,6 @@ fun GameScreen(
                     val result = engine.getTribulationResult()
                     if (result != null) {
                         showTribulationResult = result
-                        // 保存成绩
                         gameRepository?.let { repo ->
                             launch {
                                 val charSetName = charProvider().takeIf { it.isNotEmpty() }?.let { "active" } ?: ""
@@ -172,17 +155,17 @@ fun GameScreen(
                     }
                 }
 
-                // 检查成就
                 checkAchievements(currentState, gameRepository)
 
-                // 延迟1.5秒后自动返回主界面
                 delay(1500)
                 onBack()
-
                 break
             }
+
+            // 只有游戏已开始且未暂停时才更新
             if (currentState.isPaused || !isGameStarted) {
                 gameState = currentState
+                delay(16)
                 continue
             }
 
@@ -218,16 +201,13 @@ fun GameScreen(
     fun processInput(text: String) {
         if (text.isEmpty()) return
         val lastChar = text.last().toString()
-        val prevCorrect = gameState.totalCorrect
         val (newState, matched) = engine.processInput(lastChar)
         gameState = newState
         inputText = ""
 
-        // 播放音效和触觉反馈
         if (matched) {
             soundManager.playCorrect()
             HapticManager.correctHaptic(context)
-            // 匹配成功后立即生成新字补充
             gameState = engine.spawnChar()
         } else {
             soundManager.playWrong()
@@ -237,16 +217,13 @@ fun GameScreen(
 
     val currentGameState = gameState
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .statusBarsPadding()
-            .imePadding()
-    ) {
+    // 使用背景容器
+    val content: @Composable () -> Unit = {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(backgroundColor)
+                .statusBarsPadding()
+                .imePadding()
         ) {
             // HUD 顶部栏
             GameHud(
@@ -255,16 +232,16 @@ fun GameScreen(
                 isFocusMode = isFocusMode,
                 onBack = onBack,
                 onPause = {
-                    engine.togglePause()
-                    gameState = engine.getState()
-                    showPauseOverlay = gameState.isPaused
+                    if (isGameStarted) {
+                        engine.togglePause()
+                        gameState = engine.getState()
+                        showPauseOverlay = gameState.isPaused
+                    }
                 },
                 onSpeedClick = {
-                    if (!gameState.isPaused) {
+                    if (!gameState.isPaused && isGameStarted) {
                         engine.togglePause()
                         speedSelectorPausedGame = true
-                    } else {
-                        speedSelectorPausedGame = false
                     }
                     gameState = engine.getState()
                     showSpeedSelector = true
@@ -277,7 +254,6 @@ fun GameScreen(
 
             // 专注模式下隐藏 HP 血条和分数
             if (!isFocusMode) {
-                // HP血条
                 HpBar(
                     currentHp = currentGameState.hp,
                     maxHp = GameEngine.MAX_HP,
@@ -286,7 +262,6 @@ fun GameScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 )
 
-                // 分数显示
                 Text(
                     text = "得分：${currentGameState.score}",
                     style = TextStyle(
@@ -334,7 +309,7 @@ fun GameScreen(
                     Text("输入汉字...", color = textColor.copy(alpha = 0.4f))
                 },
                 textStyle = TextStyle(
-                    fontSize = 20.sp,
+                    fontSize = 24.sp,
                     color = textColor,
                     textAlign = TextAlign.Center
                 ),
@@ -361,7 +336,7 @@ fun GameScreen(
             )
         }
 
-        // 暂停叠加层（所有模式）
+        // 暂停叠加层
         if (showPauseOverlay) {
             PauseOverlay(
                 onResume = {
@@ -423,9 +398,10 @@ fun GameScreen(
                 },
                 onDismiss = {
                     showSpeedSelector = false
-                    // 首次进入：点击确定后正式开始游戏
+                    // 点击确定后正式开始游戏
                     if (!isGameStarted) {
                         engine.resetCultivateStartTime()
+                        engine.togglePause() // 取消暂停，开始游戏
                         isGameStarted = true
                     }
                     // 如果速度选择器导致了暂停，则恢复游戏
@@ -441,6 +417,23 @@ fun GameScreen(
             )
         }
     }
+
+    // 使用背景容器包裹内容
+    if (themeConfig != null) {
+        BackgroundContainer(
+            themeConfig = themeConfig,
+            isGameScreen = true,
+            content = content
+        )
+    } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(backgroundColor)
+        ) {
+            content()
+        }
+    }
 }
 
 /**
@@ -448,25 +441,21 @@ fun GameScreen(
  */
 private suspend fun checkAchievements(state: GameState, gameRepository: GameRepository?) {
     gameRepository ?: return
-    // 初入修途
     if (state.totalCorrect >= 1) {
         gameRepository.unlockAchievement("first_char")
     }
-    // 连击成就
     if (state.maxStreak >= 50) {
         gameRepository.unlockAchievement("streak_50")
     }
     if (state.maxStreak >= 100) {
         gameRepository.unlockAchievement("streak_100")
     }
-    // 分数成就
     if (state.score >= 1000) {
         gameRepository.unlockAchievement("score_1000")
     }
     if (state.score >= 5000) {
         gameRepository.unlockAchievement("score_5000")
     }
-    // 准确率成就
     val total = state.totalCorrect + state.totalWrong
     if (total > 20 && state.totalCorrect.toFloat() / total > 0.95f) {
         gameRepository.unlockAchievement("accuracy_95")
@@ -489,121 +478,106 @@ private fun GameHud(
     textColor: Color,
     surfaceColor: Color
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        // 返回按钮
-        Text(
-            text = "← 返回",
-            style = TextStyle(
-                fontSize = 16.sp,
-                color = accentColor,
-                fontWeight = FontWeight.Medium
-            ),
-            modifier = Modifier
-                .clickable { onBack() }
-                .padding(8.dp)
-        )
-
-        // 标题（专注模式下隐藏）
-        if (!isFocusMode) {
-            Text(
-                text = mode.displayName,
-                style = TextStyle(
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
-                )
-            )
-        } else {
-            Spacer(modifier = Modifier.width(1.dp))
-        }
-
-        Row {
-            // 专注模式切换按钮
-            Text(
-                text = if (isFocusMode) "👁" else "👁‍🗨",
-                style = TextStyle(fontSize = 20.sp, color = accentColor),
-                modifier = Modifier
-                    .clickable { onFocusToggle() }
-                    .padding(8.dp)
-            )
-
-            // 暂停按钮（所有模式都显示）
-            Text(
-                text = "⏸",
-                style = TextStyle(fontSize = 22.sp, color = accentColor),
-                modifier = Modifier
-                    .clickable { onPause() }
-                    .padding(8.dp)
-            )
-        }
-    }
-
-    // 专注模式下隐藏详细信息
-    if (!isFocusMode) {
-        // 模式信息行
+    Column {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            // 计时器
-            val timerText = when (mode) {
-                GameMode.TRIBULATION -> {
-                    // 渡劫模式：倒计时 4 分钟
-                    val remaining = (GameEngine.TRIBULATION_DURATION_SECONDS - gameState.timerSeconds).coerceAtLeast(0)
-                    val min = remaining / 60
-                    val sec = remaining % 60
-                    "剩余：${min}分${sec}秒"
-                }
-                GameMode.CULTIVATE -> {
-                    // 修炼模式：正计时
-                    val elapsed = (System.currentTimeMillis() - gameState.cultivateStartTime) / 1000
-                    val min = elapsed / 60
-                    val sec = elapsed % 60
-                    "时间：${min}分${sec}秒"
-                }
-                GameMode.TRIAL -> {
-                    // 试炼模式：正计时
-                    val elapsed = (System.currentTimeMillis() - gameState.cultivateStartTime) / 1000
-                    val min = elapsed / 60
-                    val sec = elapsed % 60
-                    "时间：${min}分${sec}秒"
-                }
-            }
             Text(
-                text = timerText,
-                style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
+                text = "← 返回",
+                style = TextStyle(
+                    fontSize = 16.sp,
+                    color = accentColor,
+                    fontWeight = FontWeight.Medium
+                ),
+                modifier = Modifier
+                    .clickable { onBack() }
+                    .padding(8.dp)
             )
 
-            // 关卡/速度
-            when (mode) {
-                GameMode.TRIBULATION -> {
-                    val levelName = DEFAULT_LEVELS.getOrElse(gameState.level) { null }
-                    Text(
-                        text = "境界：${levelName?.name ?: "飞升"}",
-                        style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
+            if (!isFocusMode) {
+                Text(
+                    text = mode.displayName,
+                    style = TextStyle(
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
                     )
+                )
+            } else {
+                Spacer(modifier = Modifier.width(1.dp))
+            }
+
+            Row {
+                Text(
+                    text = if (isFocusMode) "👁" else "👁‍🗨",
+                    style = TextStyle(fontSize = 20.sp, color = accentColor),
+                    modifier = Modifier
+                        .clickable { onFocusToggle() }
+                        .padding(8.dp)
+                )
+
+                Text(
+                    text = "⏸",
+                    style = TextStyle(fontSize = 22.sp, color = accentColor),
+                    modifier = Modifier
+                        .clickable { onPause() }
+                        .padding(8.dp)
+                )
+            }
+        }
+
+        if (!isFocusMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val timerText = when (mode) {
+                    GameMode.TRIBULATION -> {
+                        val remaining = (GameEngine.TRIBULATION_DURATION_SECONDS - gameState.timerSeconds).coerceAtLeast(0)
+                        val min = remaining / 60
+                        val sec = remaining % 60
+                        "剩余：${min}分${sec}秒"
+                    }
+                    GameMode.CULTIVATE, GameMode.TRIAL -> {
+                        val elapsed = (System.currentTimeMillis() - gameState.cultivateStartTime) / 1000
+                        val min = elapsed / 60
+                        val sec = elapsed % 60
+                        "时间：${min}分${sec}秒"
+                    }
                 }
-                GameMode.CULTIVATE -> {
-                    Text(
-                        text = "速度：${String.format("%.1f", gameState.speedMultiplier)}x",
-                        style = TextStyle(fontSize = 13.sp, color = accentColor),
-                        modifier = Modifier.clickable { onSpeedClick() }
-                    )
-                }
-                GameMode.TRIAL -> {
-                    Text(
-                        text = "速度：${String.format("%.1f", gameState.speedMultiplier)}x",
-                        style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
-                    )
+                Text(
+                    text = timerText,
+                    style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
+                )
+
+                when (mode) {
+                    GameMode.TRIBULATION -> {
+                        val levelName = DEFAULT_LEVELS.getOrElse(gameState.level) { null }
+                        Text(
+                            text = "境界：${levelName?.name ?: "飞升"}",
+                            style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
+                        )
+                    }
+                    GameMode.CULTIVATE -> {
+                        Text(
+                            text = "速度：${String.format("%.1f", gameState.speedMultiplier)}x",
+                            style = TextStyle(fontSize = 13.sp, color = accentColor),
+                            modifier = Modifier.clickable { onSpeedClick() }
+                        )
+                    }
+                    GameMode.TRIAL -> {
+                        Text(
+                            text = "速度：${String.format("%.1f", gameState.speedMultiplier)}x",
+                            style = TextStyle(fontSize = 13.sp, color = textColor.copy(alpha = 0.7f))
+                        )
+                    }
                 }
             }
         }
@@ -635,10 +609,8 @@ private fun GameCanvas(
 
         for (fallingChar in fallingChars) {
             val x = fallingChar.x * canvasWidth
-            // y 现在是像素坐标，直接使用
             val y = fallingChar.y
 
-            // 只绘制在屏幕内或屏幕上方附近的字符
             if (y > canvasHeight + 100f) continue
 
             // 绘制字符发光效果
@@ -687,10 +659,17 @@ private fun PauseOverlay(
                 .background(surfaceColor, RoundedCornerShape(16.dp))
                 .padding(32.dp)
         ) {
+            Icon(
+                Icons.Default.Pause,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
-                text = "暂停",
+                text = "游戏暂停",
                 style = TextStyle(
-                    fontSize = 28.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = accentColor
                 )
@@ -703,11 +682,8 @@ private fun PauseOverlay(
                 Text("继续", color = Color.White)
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = onQuit,
-                colors = ButtonDefaults.buttonColors(containerColor = surfaceColor)
-            ) {
-                Text("返回菜单", color = textColor)
+            OutlinedButton(onClick = onQuit) {
+                Text("返回菜单")
             }
         }
     }
@@ -738,10 +714,17 @@ private fun GameOverOverlay(
                 .background(surfaceColor, RoundedCornerShape(16.dp))
                 .padding(32.dp)
         ) {
+            Icon(
+                Icons.Default.EmojiEvents,
+                contentDescription = null,
+                tint = Color(0xFFFFD700),
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = "修炼结束",
                 style = TextStyle(
-                    fontSize = 28.sp,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFFFF4444)
                 )
@@ -750,7 +733,7 @@ private fun GameOverOverlay(
             Text(
                 text = "最终得分：$score",
                 style = TextStyle(
-                    fontSize = 22.sp,
+                    fontSize = 20.sp,
                     color = accentColor,
                     fontWeight = FontWeight.Medium
                 )
@@ -763,11 +746,8 @@ private fun GameOverOverlay(
                 Text("重新开始", color = Color.White)
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = onQuit,
-                colors = ButtonDefaults.buttonColors(containerColor = surfaceColor)
-            ) {
-                Text("返回菜单", color = textColor)
+            OutlinedButton(onClick = onQuit) {
+                Text("返回菜单")
             }
         }
     }
@@ -778,7 +758,7 @@ private fun GameOverOverlay(
  */
 @Composable
 private fun TribulationResultOverlay(
-    result: com.zjxx.app.game.TribulationResult,
+    result: TribulationResult,
     onRestart: () -> Unit,
     onQuit: () -> Unit,
     accentColor: Color,
@@ -801,6 +781,13 @@ private fun TribulationResultOverlay(
                 .background(surfaceColor, RoundedCornerShape(16.dp))
                 .padding(32.dp)
         ) {
+            Icon(
+                if (result.isSuccess) Icons.Default.Star else Icons.Default.Close,
+                contentDescription = null,
+                tint = titleColor,
+                modifier = Modifier.size(48.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
             Text(
                 text = title,
                 style = TextStyle(
@@ -827,11 +814,8 @@ private fun TribulationResultOverlay(
                 Text("再次渡劫", color = Color.White)
             }
             Spacer(modifier = Modifier.height(12.dp))
-            Button(
-                onClick = onQuit,
-                colors = ButtonDefaults.buttonColors(containerColor = surfaceColor)
-            ) {
-                Text("返回菜单", color = textColor)
+            OutlinedButton(onClick = onQuit) {
+                Text("返回菜单")
             }
         }
     }
@@ -857,95 +841,102 @@ private fun SpeedSelectorOverlay(
             .background(Color.Black.copy(alpha = 0.7f)),
         contentAlignment = Alignment.Center
     ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Card(
             modifier = Modifier
-                .background(surfaceColor, RoundedCornerShape(16.dp))
-                .padding(32.dp)
+                .fillMaxWidth(0.85f)
+                .padding(16.dp),
+            shape = RoundedCornerShape(20.dp),
+            colors = CardDefaults.cardColors(containerColor = surfaceColor)
         ) {
-            Text(
-                text = "设定修炼速度",
-                style = TextStyle(
-                    fontSize = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = accentColor
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.padding(24.dp)
+            ) {
+                Text(
+                    text = "🎯",
+                    style = TextStyle(fontSize = 40.sp)
                 )
-            )
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "设定修炼速度",
+                    style = TextStyle(
+                        fontSize = 22.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = accentColor
+                    )
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(
+                    text = "范围：0.1 ~ 5.0",
+                    style = TextStyle(fontSize = 14.sp, color = textColor.copy(alpha = 0.6f))
+                )
+                Spacer(modifier = Modifier.height(16.dp))
 
-            Text(
-                text = "范围：0.1 ~ 5.0",
-                style = TextStyle(fontSize = 14.sp, color = textColor.copy(alpha = 0.6f))
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-
-            OutlinedTextField(
-                value = speedText,
-                onValueChange = { newText ->
-                    speedText = newText
-                    val speed = newText.toFloatOrNull()
-                    if (speed != null && speed in 0.1f..5.0f) {
-                        onSpeedChange(speed)
-                    }
-                },
-                modifier = Modifier.width(120.dp),
-                textStyle = TextStyle(
-                    fontSize = 24.sp,
-                    color = textColor,
-                    textAlign = TextAlign.Center
-                ),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done
-                ),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accentColor,
-                    unfocusedBorderColor = accentColor.copy(alpha = 0.5f),
-                    cursorColor = accentColor
-                ),
-                shape = RoundedCornerShape(8.dp)
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = "当前：${speedText}x",
-                style = TextStyle(fontSize = 16.sp, color = accentColor)
-            )
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            // 快捷速度按钮
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f).forEach { speed ->
-                    Button(
-                        onClick = {
-                            speedText = String.format("%.1f", speed)
+                OutlinedTextField(
+                    value = speedText,
+                    onValueChange = { newText ->
+                        speedText = newText
+                        val speed = newText.toFloatOrNull()
+                        if (speed != null && speed in 0.1f..5.0f) {
                             onSpeedChange(speed)
-                        },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (speed == currentSpeed) accentColor
-                            else surfaceColor
-                        ),
-                        modifier = Modifier.height(36.dp)
-                    ) {
-                        Text(
-                            text = "${String.format("%.1f", speed)}x",
-                            fontSize = 12.sp,
-                            color = if (speed == currentSpeed) Color.White else textColor
+                        }
+                    },
+                    modifier = Modifier.width(120.dp),
+                    textStyle = TextStyle(
+                        fontSize = 28.sp,
+                        color = textColor,
+                        textAlign = TextAlign.Center
+                    ),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Decimal,
+                        imeAction = ImeAction.Done
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentColor,
+                        unfocusedBorderColor = accentColor.copy(alpha = 0.5f),
+                        cursorColor = accentColor
+                    ),
+                    shape = RoundedCornerShape(12.dp)
+                )
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Text(
+                    text = "当前：${speedText}x",
+                    style = TextStyle(fontSize = 16.sp, color = accentColor, fontWeight = FontWeight.Bold)
+                )
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                // 快捷速度按钮
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0.5f, 1.0f, 1.5f, 2.0f, 3.0f).forEach { speed ->
+                        FilterChip(
+                            onClick = {
+                                speedText = String.format("%.1f", speed)
+                                onSpeedChange(speed)
+                            },
+                            label = { Text("${String.format("%.1f", speed)}x") },
+                            selected = speed == currentSpeed,
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accentColor,
+                                selectedLabelColor = Color.White
+                            )
                         )
                     }
                 }
-            }
 
-            Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-            Button(
-                onClick = onDismiss,
-                colors = ButtonDefaults.buttonColors(containerColor = accentColor)
-            ) {
-                Text("确定", color = Color.White)
+                Button(
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.buttonColors(containerColor = accentColor),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Text("开始修炼", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
             }
         }
     }
